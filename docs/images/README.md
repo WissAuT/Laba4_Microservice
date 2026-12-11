@@ -1,8 +1,14 @@
 # Скриншоты пайплайна
 
-Сюда добавляются скриншоты после первого запуска GitHub Actions:
+Добавлены после реальных запусков GitHub Actions:
 
-- `ci-green.png` — зелёный workflow;
-- `ci-tests.png` — результаты тестов / artifact;
-- `ci-packages.png` — образы в GHCR;
-- `ci-red.png` — неуспешный прогон с упавшим тестом.
+- `ci-green.png` — успешный workflow `CI/CD #1`;
+- `ci-tests.png` — 14 пройденных тестов;
+- `ci-packages.png` — 8 образов в GHCR;
+- `ci-red.png` — неуспешный PR-прогон с упавшим тестом.
+
+Ссылки на запуски:
+
+- Успешный: <https://github.com/WissAuT/Laba4_Microservice/actions/runs/48796489303>
+- Неуспешный: <https://github.com/WissAuT/Laba4_Microservice/actions/runs/48802048013>
+- PR с ошибкой: <https://github.com/WissAuT/Laba4_Microservice/pull/1>

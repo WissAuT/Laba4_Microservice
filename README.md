@@ -322,7 +322,13 @@ Laba4_Microservice/
 ## 13. CI/CD
 
 Пайплайн: [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml).
-Подробное описание, схема и порядок демонстрации: [`docs/cicd.md`](docs/cicd.md).
+Рабочий workflow: <https://github.com/WissAuT/Laba4_Microservice/actions/workflows/ci-cd.yml>.
+Подробное описание, схема, скриншоты и порядок демонстрации:
+[`docs/cicd.md`](docs/cicd.md).
+
+- Успешный прогон: <https://github.com/WissAuT/Laba4_Microservice/actions/runs/48796489303>
+- Неуспешный PR-прогон: <https://github.com/WissAuT/Laba4_Microservice/actions/runs/48802048013>
+- PR с намеренно сломанным тестом (закрыт): <https://github.com/WissAuT/Laba4_Microservice/pull/1>
 
 Pipeline запускается на `pull_request` в `main`, на `push` в `main`, на теги `v*`
 и вручную через `workflow_dispatch`.

@@ -217,18 +217,31 @@ deploy-staging:
 `pull_policy: always`. Это отдельная задача, не обязательная для минимальных
 требований Lab5.
 
-## 11. Скриншоты для отчёта
+## 11. Скриншоты
 
-После первого запуска в этот раздел нужно добавить:
+### Успешный прогон
 
-| Скриншот | Что должно быть видно |
-|---|---|
-| `docs/images/ci-green.png` | Зелёный workflow: build-test + 8 Docker jobs |
-| `docs/images/ci-tests.png` | Результат 14 тестов / артефакт test-results |
-| `docs/images/ci-packages.png` | 8 образов в Packages |
-| `docs/images/ci-red.png` | Красный PR-прогон с упавшим тестом |
+![Зелёный workflow](images/ci-green.png)
 
-Пока скриншоты не добавлены, в README используется badge и ссылка на Actions.
+### Тесты
+
+14 тестов: 3 Auth + 5 Betting + 6 Race.
+
+![Результаты тестов](images/ci-tests.png)
+
+### Образы в GHCR
+
+![Пакеты GHCR](images/ci-packages.png)
+
+### Неуспешный прогон
+
+Отдельный PR `demo/ci-failure` с намеренно сломанным тестом. Пайплайн
+остановился на `Build and test`, job `docker` был пропущен.
+
+![Красный прогон](images/ci-red.png)
+
+PR закрыт без merge, ветка удалена. Основная ветка `main` не содержит
+сломанный тест.
 
 ## 12. Ограничения
 
