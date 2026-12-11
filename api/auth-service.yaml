@@ -1,0 +1,233 @@
+openapi: 3.1.0
+info:
+  title: auth-service
+  description: |
+    Вспомогательный сервис аутентификации: логин, выпуск и обновление JWT,
+    назначение ролей `PLAYER` / `JUDGE`. Не входит в число 5 бизнес-сервисов.
+    Владеет отдельной базой `auth_db` (пароли хранятся только в виде хеша).
+  version: 1.0.0
+  license:
+    name: Proprietary
+    url: https://api.hipodrom.local/license
+servers:
+  - url: https://api.hipodrom.local
+    description: Внешний вход через YARP Gateway
+  - url: http://auth-service:8080
+    description: Внутренний адрес сервиса
+tags:
+  - name: public
+    description: Публичные эндпоинты аутентификации
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      summary: Аутентификация пользователя и выдача JWT
+      tags: [public]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              username: player01
+              password: CorrectHorseBatteryStaple
+      responses:
+        '200':
+          description: Успешный вход, выданы access и refresh токены
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+              example:
+                accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxYjJjM2Q0ZSJ9.signature
+                refreshToken: 7f3a9c21-4b5d-4e6f-8a90-1c2d3e4f5a6b
+                tokenType: Bearer
+                expiresIn: 900
+                roles: [PLAYER]
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/auth/refresh:
+    post:
+      operationId: refreshToken
+      summary: Обновить access-токен по refresh-токену
+      description: Выполняет ротацию refresh-токена — старый токен становится недействительным.
+      tags: [public]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+            example:
+              refreshToken: 7f3a9c21-4b5d-4e6f-8a90-1c2d3e4f5a6b
+      responses:
+        '200':
+          description: Новая пара токенов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+              example:
+                accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxYjJjM2Q0ZSJ9.newSignature
+                refreshToken: 9b8c7d6e-5f4a-3b2c-1d0e-9f8a7b6c5d4e
+                tokenType: Bearer
+                expiresIn: 900
+                roles: [PLAYER]
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/auth/me:
+    get:
+      operationId: getCurrentUser
+      summary: Данные текущего пользователя и его роли
+      tags: [public]
+      responses:
+        '200':
+          description: Профиль пользователя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserInfo'
+              example:
+                userId: 1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d
+                username: player01
+                roles: [PLAYER]
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 64
+          example: player01
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+          example: CorrectHorseBatteryStaple
+    RefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          example: 7f3a9c21-4b5d-4e6f-8a90-1c2d3e4f5a6b
+    Role:
+      type: string
+      enum: [PLAYER, JUDGE]
+    TokenPair:
+      type: object
+      required: [accessToken, refreshToken, tokenType, expiresIn, roles]
+      properties:
+        accessToken:
+          type: string
+          description: Подписанный JWT для заголовка `Authorization` со схемой `Bearer`
+        refreshToken:
+          type: string
+          description: Одноразовый токен обновления (ротация при каждом refresh)
+        tokenType:
+          type: string
+          enum: [Bearer]
+          example: Bearer
+        expiresIn:
+          type: integer
+          description: Время жизни access-токена в секундах
+          example: 900
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/Role'
+    UserInfo:
+      type: object
+      required: [userId, username, roles]
+      properties:
+        userId:
+          type: string
+          format: uuid
+          example: 1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d
+        username:
+          type: string
+          example: player01
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/Role'
+    ProblemDetails:
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://api.hipodrom.local/problems/invalid-credentials
+        title:
+          type: string
+          example: Неверный логин или пароль
+        status:
+          type: integer
+          example: 401
+        detail:
+          type: string
+          example: Проверьте имя пользователя и пароль
+        instance:
+          type: string
+          format: uri
+          example: https://api.hipodrom.local/api/v1/auth/login
+        code:
+          type: string
+          example: INVALID_CREDENTIALS
+        traceId:
+          type: string
+          example: 4bf92f3577b34da6a3ce929d0e0e4736
+  responses:
+    BadRequest:
+      description: Некорректный запрос
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Unauthorized:
+      description: Неверные учётные данные или недействительный токен
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    TooManyRequests:
+      description: Слишком много попыток входа (rate limiting)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    InternalServerError:
+      description: Внутренняя ошибка сервиса
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'

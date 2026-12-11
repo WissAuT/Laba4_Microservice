@@ -1,0 +1,28 @@
+# Build artifacts
+**/bin/
+**/obj/
+**/TestResults/
+**/*.user
+
+# IDE / OS
+.vs/
+.vscode/
+.idea/
+**/.DS_Store
+**/Thumbs.db
+
+# CI and tests (not needed inside runtime images)
+.github/
+tests/
+
+# Local tooling and docs (not needed inside images)
+.git/
+.gitignore
+.gitattributes
+docs/
+api/
+postman/
+README.md
+*.md
+docker-compose.yml
+db/

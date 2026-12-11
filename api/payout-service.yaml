@@ -1,0 +1,518 @@
+openapi: 3.1.0
+info:
+  title: payout-service
+  description: |
+    Финансовый сервис управления балансами, холдирования средств и зачисления
+    выплат. Владеет отдельной базой `payout_db`; подписан на `BetCalculated` и
+    `BetCancelled`; публикует `PayoutProcessed`; для пополнений и возвратов
+    вызывает внешний платёжный шлюз (`POST /payments`).
+  version: 1.0.0
+  license:
+    name: Proprietary
+    url: https://api.hipodrom.local/license
+servers:
+  - url: https://api.hipodrom.local
+    description: Внешний вход через YARP Gateway
+  - url: http://payout-service:8080
+    description: Внутренний адрес сервиса
+tags:
+  - name: public
+    description: Эндпоинты для клиентов через Gateway
+  - name: internal
+    description: Внутренние вызовы между сервисами
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/wallets/me:
+    get:
+      operationId: getMyWallet
+      summary: Получить текущий баланс и состояние кошелька авторизованного пользователя
+      tags: [public]
+      responses:
+        '200':
+          description: Данные кошелька
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Wallet'
+              example:
+                userId: 1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d
+                balance: 10000.00
+                heldAmount: 500.00
+                currency: RUB
+                updatedAt: '2026-11-15T13:42:11Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/wallets/topup:
+    post:
+      operationId: topUpWallet
+      summary: Пополнить кошелёк через внешний платёжный шлюз
+      description: |
+        Создаёт платёж в внешнем шлюзе (`POST /payments`) и зачисляет средства
+        на кошелёк после подтверждения. Повтор с тем же `Idempotency-Key`
+        не создаёт второй платёж.
+      tags: [public]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TopUpRequest'
+            example:
+              amount: 5000.00
+              currency: RUB
+              paymentMethod: CARD
+      responses:
+        '201':
+          description: Платёж создан и средства зачислены
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopUpResponse'
+              example:
+                paymentId: pay_7f3a9c21
+                status: SUCCEEDED
+                amount: 5000.00
+                balance: 15000.00
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /internal/v1/wallets/hold:
+    post:
+      operationId: holdFunds
+      summary: Заморозить (холдировать) средства под оформляемую ставку
+      tags: [internal]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HoldRequest'
+            example:
+              betId: 5c9f1a3e-7b2d-4e18-9a41-2f6d8c0b7e11
+              userId: 1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d
+              amount: 500.00
+      responses:
+        '200':
+          description: Средства успешно заморожены
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HoldResponse'
+              example:
+                holdId: hld_2b7c1d90
+                betId: 5c9f1a3e-7b2d-4e18-9a41-2f6d8c0b7e11
+                status: HELD
+                availableBalance: 9500.00
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /internal/v1/wallets/release:
+    post:
+      operationId: releaseFunds
+      summary: Снять холд и вернуть средства при отмене ставки
+      tags: [internal]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReleaseRequest'
+            example:
+              betId: 5c9f1a3e-7b2d-4e18-9a41-2f6d8c0b7e11
+              reason: BET_CANCELLED
+      responses:
+        '200':
+          description: Холд снят, средства возвращены
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseResponse'
+              example:
+                betId: 5c9f1a3e-7b2d-4e18-9a41-2f6d8c0b7e11
+                status: RELEASED
+                availableBalance: 10000.00
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /internal/v1/wallets/payout:
+    post:
+      operationId: creditPayout
+      summary: Зачислить выигрыш по рассчитанной ставке
+      description: |
+        Вызывается обработчиком события `BetCalculated`. Идемпотентен по `betId`:
+        повторная доставка события не приводит к повторному зачислению.
+      tags: [internal]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayoutRequest'
+            example:
+              betId: 5c9f1a3e-7b2d-4e18-9a41-2f6d8c0b7e11
+              userId: 1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d
+              amount: 1000.00
+      responses:
+        '200':
+          description: Выигрыш зачислен на кошелёк
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayoutResponse'
+              example:
+                payoutId: pyt_9e4f2a77
+                betId: 5c9f1a3e-7b2d-4e18-9a41-2f6d8c0b7e11
+                status: CREDITED
+                balance: 10500.00
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+webhooks:
+  payoutProcessed:
+    post:
+      operationId: onPayoutProcessed
+      summary: Событие `PayoutProcessed` (exchange `payout.events`, routing key `payout.processed`)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayoutProcessedEvent'
+      responses:
+        '200':
+          description: Событие принято подписчиком
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Уникальный ключ запроса для безопасного повтора
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    Wallet:
+      type: object
+      required: [userId, balance, heldAmount, currency, updatedAt]
+      properties:
+        userId:
+          type: string
+          format: uuid
+          example: 1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d
+        balance:
+          type: number
+          format: double
+          example: 10000.00
+        heldAmount:
+          type: number
+          format: double
+          example: 500.00
+        currency:
+          type: string
+          example: RUB
+        updatedAt:
+          type: string
+          format: date-time
+          example: '2026-11-15T13:42:11Z'
+    TopUpRequest:
+      type: object
+      required: [amount, currency, paymentMethod]
+      properties:
+        amount:
+          type: number
+          format: double
+          minimum: 100.0
+          example: 5000.00
+        currency:
+          type: string
+          enum: [RUB]
+          example: RUB
+        paymentMethod:
+          type: string
+          enum: [CARD, SBP]
+          example: CARD
+    TopUpResponse:
+      type: object
+      required: [paymentId, status, amount, balance]
+      properties:
+        paymentId:
+          type: string
+          example: pay_7f3a9c21
+        status:
+          type: string
+          enum: [SUCCEEDED, PENDING, FAILED]
+          example: SUCCEEDED
+        amount:
+          type: number
+          format: double
+          example: 5000.00
+        balance:
+          type: number
+          format: double
+          example: 15000.00
+    HoldRequest:
+      type: object
+      required: [betId, userId, amount]
+      properties:
+        betId:
+          type: string
+          format: uuid
+          example: 5c9f1a3e-7b2d-4e18-9a41-2f6d8c0b7e11
+        userId:
+          type: string
+          format: uuid
+          example: 1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d
+        amount:
+          type: number
+          format: double
+          minimum: 10.0
+          example: 500.00
+    HoldResponse:
+      type: object
+      required: [holdId, betId, status, availableBalance]
+      properties:
+        holdId:
+          type: string
+          example: hld_2b7c1d90
+        betId:
+          type: string
+          format: uuid
+          example: 5c9f1a3e-7b2d-4e18-9a41-2f6d8c0b7e11
+        status:
+          type: string
+          enum: [HELD, ALREADY_HELD]
+          example: HELD
+        availableBalance:
+          type: number
+          format: double
+          example: 9500.00
+    ReleaseRequest:
+      type: object
+      required: [betId, reason]
+      properties:
+        betId:
+          type: string
+          format: uuid
+          example: 5c9f1a3e-7b2d-4e18-9a41-2f6d8c0b7e11
+        reason:
+          type: string
+          enum: [BET_CANCELLED, RACE_CANCELLED, SAGA_COMPENSATION]
+          example: BET_CANCELLED
+    ReleaseResponse:
+      type: object
+      required: [betId, status, availableBalance]
+      properties:
+        betId:
+          type: string
+          format: uuid
+          example: 5c9f1a3e-7b2d-4e18-9a41-2f6d8c0b7e11
+        status:
+          type: string
+          enum: [RELEASED, ALREADY_RELEASED]
+          example: RELEASED
+        availableBalance:
+          type: number
+          format: double
+          example: 10000.00
+    PayoutRequest:
+      type: object
+      required: [betId, userId, amount]
+      properties:
+        betId:
+          type: string
+          format: uuid
+          example: 5c9f1a3e-7b2d-4e18-9a41-2f6d8c0b7e11
+        userId:
+          type: string
+          format: uuid
+          example: 1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d
+        amount:
+          type: number
+          format: double
+          minimum: 0
+          example: 1000.00
+    PayoutResponse:
+      type: object
+      required: [payoutId, betId, status, balance]
+      properties:
+        payoutId:
+          type: string
+          example: pyt_9e4f2a77
+        betId:
+          type: string
+          format: uuid
+          example: 5c9f1a3e-7b2d-4e18-9a41-2f6d8c0b7e11
+        status:
+          type: string
+          enum: [CREDITED, ALREADY_CREDITED]
+          example: CREDITED
+        balance:
+          type: number
+          format: double
+          example: 10500.00
+    ProblemDetails:
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://api.hipodrom.local/problems/insufficient-funds
+        title:
+          type: string
+          example: Недостаточно средств
+        status:
+          type: integer
+          example: 402
+        detail:
+          type: string
+          example: Доступно 300.00, требуется 500.00
+        instance:
+          type: string
+          format: uri
+          example: https://api.hipodrom.local/internal/v1/wallets/hold
+        code:
+          type: string
+          example: INSUFFICIENT_FUNDS
+        traceId:
+          type: string
+          example: 4bf92f3577b34da6a3ce929d0e0e4736
+    EventEnvelope:
+      type: object
+      required: [eventId, eventType, schemaVersion, occurredAt, correlationId]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          example: 3f6c2b0e-8d1a-4c57-9e2f-5a1b7c9d0e44
+        eventType:
+          type: string
+          example: payout.processed
+        schemaVersion:
+          type: integer
+          example: 1
+        occurredAt:
+          type: string
+          format: date-time
+          example: '2026-11-15T15:03:10Z'
+        correlationId:
+          type: string
+          format: uuid
+          example: 9a4d1e2c-6b7f-4a08-b3c5-0e1f2d3c4b5a
+    PayoutProcessedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - type: object
+          required: [payload]
+          properties:
+            eventType:
+              type: string
+              enum: [payout.processed]
+            payload:
+              type: object
+              required: [payoutId, betId, userId, amount, status, processedAt]
+              properties:
+                payoutId:
+                  type: string
+                betId:
+                  type: string
+                  format: uuid
+                userId:
+                  type: string
+                  format: uuid
+                amount:
+                  type: number
+                  format: double
+                status:
+                  type: string
+                  enum: [CREDITED, FAILED]
+                processedAt:
+                  type: string
+                  format: date-time
+  responses:
+    BadRequest:
+      description: Некорректный запрос
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Unauthorized:
+      description: Токен отсутствует или недействителен
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    NotFound:
+      description: Кошелёк или холд не найден
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    PaymentRequired:
+      description: Недостаточно средств на балансе
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Conflict:
+      description: Конфликт идемпотентности или состояние холда
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    BadGateway:
+      description: Внешний платёжный шлюз вернул ошибку или недоступен
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    InternalServerError:
+      description: Внутренняя ошибка сервиса
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'

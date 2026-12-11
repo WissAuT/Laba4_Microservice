@@ -1,0 +1,194 @@
+name: laba4
+
+x-service-env: &service-env
+  ASPNETCORE_ENVIRONMENT: Development
+  Jwt__Issuer: laba4-hipodrom
+  Jwt__Audience: laba4-clients
+  Jwt__Key: dev-only-super-secret-key-change-me-please-32
+  InternalApi__Key: dev-internal-key-change-me
+  RabbitMq__Host: rabbitmq
+  RabbitMq__Port: "5672"
+  RabbitMq__UserName: laba4
+  RabbitMq__Password: laba4
+  RabbitMq__VirtualHost: "/"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: laba4-postgres
+    environment:
+      POSTGRES_USER: laba4
+      POSTGRES_PASSWORD: laba4
+      POSTGRES_DB: laba4
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U laba4 -d laba4"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: laba4-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: laba4
+      RABBITMQ_DEFAULT_PASS: laba4
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+    restart: unless-stopped
+
+  payment-mock:
+    build:
+      context: .
+      dockerfile: mocks/PaymentGatewayMock/Dockerfile
+    container_name: laba4-payment-mock
+    ports:
+      - "5106:8080"
+    restart: unless-stopped
+
+  auth-service:
+    build:
+      context: .
+      dockerfile: services/AuthService/Dockerfile
+    container_name: laba4-auth-service
+    environment:
+      <<: *service-env
+      ConnectionStrings__AuthDb: Host=postgres;Port=5432;Database=auth_db;Username=laba4;Password=laba4
+    ports:
+      - "5100:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  race-service:
+    build:
+      context: .
+      dockerfile: services/RaceService/Dockerfile
+    container_name: laba4-race-service
+    environment:
+      <<: *service-env
+      ConnectionStrings__RaceDb: Host=postgres;Port=5432;Database=race_db;Username=laba4;Password=laba4
+    ports:
+      - "5101:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  betting-service:
+    build:
+      context: .
+      dockerfile: services/BettingService/Dockerfile
+    container_name: laba4-betting-service
+    environment:
+      <<: *service-env
+      ConnectionStrings__BettingDb: Host=postgres;Port=5432;Database=betting_db;Username=laba4;Password=laba4
+      Services__RaceService: http://race-service:8080
+      Services__PayoutService: http://payout-service:8080
+    ports:
+      - "5102:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  totalizator-service:
+    build:
+      context: .
+      dockerfile: services/TotalizatorService/Dockerfile
+    container_name: laba4-totalizator-service
+    environment:
+      <<: *service-env
+      ConnectionStrings__TotDb: Host=postgres;Port=5432;Database=tot_db;Username=laba4;Password=laba4
+      Services__RaceService: http://race-service:8080
+    ports:
+      - "5103:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  payout-service:
+    build:
+      context: .
+      dockerfile: services/PayoutService/Dockerfile
+    container_name: laba4-payout-service
+    environment:
+      <<: *service-env
+      ConnectionStrings__PayoutDb: Host=postgres;Port=5432;Database=payout_db;Username=laba4;Password=laba4
+      Services__PaymentGateway: http://payment-mock:8080
+    ports:
+      - "5104:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      payment-mock:
+        condition: service_started
+    restart: unless-stopped
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: services/NotificationService/Dockerfile
+    container_name: laba4-notification-service
+    environment:
+      <<: *service-env
+      ConnectionStrings__NotifDb: Host=postgres;Port=5432;Database=notif_db;Username=laba4;Password=laba4
+    ports:
+      - "5105:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Gateway/Dockerfile
+    container_name: laba4-gateway
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Jwt__Issuer: laba4-hipodrom
+      Jwt__Audience: laba4-clients
+      Jwt__Key: dev-only-super-secret-key-change-me-please-32
+      ReverseProxy__Clusters__auth__Destinations__auth-service__Address: http://auth-service:8080/
+      ReverseProxy__Clusters__race__Destinations__race-service__Address: http://race-service:8080/
+      ReverseProxy__Clusters__betting__Destinations__betting-service__Address: http://betting-service:8080/
+      ReverseProxy__Clusters__totalizator__Destinations__totalizator-service__Address: http://totalizator-service:8080/
+      ReverseProxy__Clusters__payout__Destinations__payout-service__Address: http://payout-service:8080/
+      ReverseProxy__Clusters__notification__Destinations__notification-service__Address: http://notification-service:8080/
+    ports:
+      - "8080:8080"
+    depends_on:
+      - auth-service
+      - race-service
+      - betting-service
+      - totalizator-service
+      - payout-service
+      - notification-service
+    restart: unless-stopped
+
+volumes:
+  pgdata:

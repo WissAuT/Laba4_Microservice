@@ -1,0 +1,362 @@
+openapi: 3.1.0
+info:
+  title: totalizator-service
+  description: |
+    Сервис расчёта пулов ставок, динамических коэффициентов и распределения
+    выигрышей. Владеет отдельной базой `tot_db`; синхронно запрашивает
+    участников заезда в `race-service`; подписан на `BetPlaced` и `RaceFinished`;
+    публикует события `PoolRecalculated` и `BetCalculated`.
+  version: 1.0.0
+  license:
+    name: Proprietary
+    url: https://api.hipodrom.local/license
+servers:
+  - url: https://api.hipodrom.local
+    description: Внешний вход через YARP Gateway
+  - url: http://totalizator-service:8080
+    description: Внутренний адрес сервиса
+tags:
+  - name: public
+    description: Эндпоинты для клиентов через Gateway
+  - name: internal
+    description: Внутренние вызовы между сервисами
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/pools/{raceId}:
+    get:
+      operationId: getRacePool
+      summary: Получить информацию о пуле и текущих коэффициентах заезда
+      tags: [public]
+      parameters:
+        - name: raceId
+          in: path
+          required: true
+          schema:
+            type: integer
+            example: 101
+      responses:
+        '200':
+          description: Текущий пул и коэффициенты
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RacePool'
+              example:
+                raceId: 101
+                totalPool: 125000.00
+                status: OPEN
+                updatedAt: '2026-11-15T13:55:00Z'
+                odds:
+                  - horseId: 7
+                    horseName: Молния
+                    stakeAmount: 62500.00
+                    odds: 2.0
+                  - horseId: 12
+                    horseName: Ветер
+                    stakeAmount: 62500.00
+                    odds: 2.0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /internal/v1/results:
+    post:
+      operationId: submitRaceResult
+      summary: Принять официальный результат заезда для расчёта ставок
+      description: |
+        Вызывается судейской панелью/`race-service`. Проверяет участников через
+        `race-service`, сохраняет результат в `tot_db`, запускает расчёт и
+        публикует `BetCalculated` для каждой ставки заезда.
+      tags: [internal]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RaceResultSubmission'
+            example:
+              raceId: 101
+              winnerHorseId: 7
+              finishedAt: '2026-11-15T15:02:00Z'
+      responses:
+        '202':
+          description: Результат принят, расчёт выигрышей запущен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalculationAccepted'
+              example:
+                raceId: 101
+                status: CALCULATION_STARTED
+                acceptedAt: '2026-11-15T15:02:05Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+webhooks:
+  poolRecalculated:
+    post:
+      operationId: onPoolRecalculated
+      summary: Событие `PoolRecalculated` (exchange `bet.events`, routing key `pool.recalculated`)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PoolRecalculatedEvent'
+      responses:
+        '200':
+          description: Событие принято подписчиком
+  betCalculated:
+    post:
+      operationId: onBetCalculated
+      summary: Событие `BetCalculated` (exchange `bet.events`, routing key `bet.calculated`)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BetCalculatedEvent'
+      responses:
+        '200':
+          description: Событие принято подписчиком
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Уникальный ключ запроса для безопасного повтора
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    RacePool:
+      type: object
+      required: [raceId, totalPool, status, updatedAt, odds]
+      properties:
+        raceId:
+          type: integer
+          example: 101
+        totalPool:
+          type: number
+          format: double
+          example: 125000.00
+        status:
+          type: string
+          enum: [OPEN, CALCULATING, SETTLED, CANCELLED]
+          example: OPEN
+        updatedAt:
+          type: string
+          format: date-time
+          example: '2026-11-15T13:55:00Z'
+        odds:
+          type: array
+          items:
+            $ref: '#/components/schemas/HorseOdds'
+    HorseOdds:
+      type: object
+      required: [horseId, horseName, stakeAmount, odds]
+      properties:
+        horseId:
+          type: integer
+          example: 7
+        horseName:
+          type: string
+          example: Молния
+        stakeAmount:
+          type: number
+          format: double
+          example: 62500.00
+        odds:
+          type: number
+          format: double
+          example: 2.0
+    RaceResultSubmission:
+      type: object
+      required: [raceId, winnerHorseId, finishedAt]
+      properties:
+        raceId:
+          type: integer
+          example: 101
+        winnerHorseId:
+          type: integer
+          example: 7
+        finishedAt:
+          type: string
+          format: date-time
+          example: '2026-11-15T15:02:00Z'
+    CalculationAccepted:
+      type: object
+      required: [raceId, status, acceptedAt]
+      properties:
+        raceId:
+          type: integer
+          example: 101
+        status:
+          type: string
+          enum: [CALCULATION_STARTED, ALREADY_CALCULATED]
+          example: CALCULATION_STARTED
+        acceptedAt:
+          type: string
+          format: date-time
+          example: '2026-11-15T15:02:05Z'
+    ProblemDetails:
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://api.hipodrom.local/problems/race-not-found
+        title:
+          type: string
+          example: Заезд не найден
+        status:
+          type: integer
+          example: 404
+        detail:
+          type: string
+          example: Заезд 101 отсутствует в race-service
+        instance:
+          type: string
+          format: uri
+          example: https://api.hipodrom.local/internal/v1/results
+        code:
+          type: string
+          example: RACE_NOT_FOUND
+        traceId:
+          type: string
+          example: 4bf92f3577b34da6a3ce929d0e0e4736
+    EventEnvelope:
+      type: object
+      required: [eventId, eventType, schemaVersion, occurredAt, correlationId]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          example: 3f6c2b0e-8d1a-4c57-9e2f-5a1b7c9d0e44
+        eventType:
+          type: string
+          example: pool.recalculated
+        schemaVersion:
+          type: integer
+          example: 1
+        occurredAt:
+          type: string
+          format: date-time
+          example: '2026-11-15T13:55:00Z'
+        correlationId:
+          type: string
+          format: uuid
+          example: 9a4d1e2c-6b7f-4a08-b3c5-0e1f2d3c4b5a
+    PoolRecalculatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - type: object
+          required: [payload]
+          properties:
+            eventType:
+              type: string
+              enum: [pool.recalculated]
+            payload:
+              type: object
+              required: [raceId, totalPool, odds]
+              properties:
+                raceId:
+                  type: integer
+                totalPool:
+                  type: number
+                  format: double
+                odds:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/HorseOdds'
+    BetCalculatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - type: object
+          required: [payload]
+          properties:
+            eventType:
+              type: string
+              enum: [bet.calculated]
+            payload:
+              type: object
+              required: [betId, userId, raceId, outcome, payoutAmount]
+              properties:
+                betId:
+                  type: string
+                  format: uuid
+                userId:
+                  type: string
+                  format: uuid
+                raceId:
+                  type: integer
+                outcome:
+                  type: string
+                  enum: [WON, LOST]
+                payoutAmount:
+                  type: number
+                  format: double
+                  description: Сумма к зачислению (0 для проигравшей ставки)
+                odds:
+                  type: number
+                  format: double
+  responses:
+    BadRequest:
+      description: Некорректный запрос
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Unauthorized:
+      description: Токен отсутствует или недействителен
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    NotFound:
+      description: Заезд или пул не найден
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Conflict:
+      description: Результат уже зафиксирован или расчёт уже выполнен
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ServiceUnavailable:
+      description: Сервис `race-service` недоступен
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    InternalServerError:
+      description: Внутренняя ошибка сервиса
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'

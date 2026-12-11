@@ -1,0 +1,428 @@
+openapi: 3.1.0
+info:
+  title: race-service
+  description: |
+    Сервис управления заездами, лошадьми и расписанием ипподрома.
+    Владеет отдельной базой `race_db`; публикует события `RaceCreated`,
+    `RaceStatusChanged` и `RaceFinished` в RabbitMQ.
+  version: 1.0.0
+  license:
+    name: Proprietary
+    url: https://api.hipodrom.local/license
+servers:
+  - url: https://api.hipodrom.local
+    description: Внешний вход через YARP Gateway
+  - url: http://race-service:8080
+    description: Внутренний адрес сервиса
+tags:
+  - name: public
+    description: Эндпоинты для клиентов через Gateway
+  - name: admin
+    description: Операции судьи / администратора
+  - name: internal
+    description: Внутренние вызовы между сервисами
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/races:
+    get:
+      operationId: listRaces
+      summary: Получить список заездов с пагинацией
+      tags: [public]
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 10
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [SCHEDULED, BETTING_OPEN, IN_PROGRESS, FINISHED, CANCELLED]
+      responses:
+        '200':
+          description: Успешный ответ со списком заездов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RaceList'
+              example:
+                items:
+                  - id: 101
+                    title: Приз Большого Всесоюзного дерби
+                    startTime: '2026-11-15T14:00:00Z'
+                    status: BETTING_OPEN
+                page: 1
+                size: 10
+                total: 1
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      operationId: createRace
+      summary: Создать новый заезд (только для судей)
+      tags: [admin]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRaceRequest'
+            example:
+              title: Приз Большого Всесоюзного дерби
+              startTime: '2026-11-15T14:00:00Z'
+              horseIds: [7, 12, 15]
+      responses:
+        '201':
+          description: Заезд создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Race'
+              example:
+                id: 101
+                title: Приз Большого Всесоюзного дерби
+                startTime: '2026-11-15T14:00:00Z'
+                status: SCHEDULED
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /internal/v1/races/{id}:
+    get:
+      operationId: getRaceInternal
+      summary: Внутренний метод проверки статуса и деталей заезда
+      tags: [internal]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            example: 101
+      responses:
+        '200':
+          description: Данные о заезде найдены
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RaceDetail'
+              example:
+                id: 101
+                title: Приз Большого Всесоюзного дерби
+                startTime: '2026-11-15T14:00:00Z'
+                status: BETTING_OPEN
+                horses:
+                  - id: 7
+                    name: Молния
+                    number: 3
+                  - id: 12
+                    name: Ветер
+                    number: 5
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+webhooks:
+  raceCreated:
+    post:
+      operationId: onRaceCreated
+      summary: Событие `RaceCreated` (exchange `race.events`, routing key `race.created`)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RaceCreatedEvent'
+      responses:
+        '200':
+          description: Событие принято подписчиком
+  raceStatusChanged:
+    post:
+      operationId: onRaceStatusChanged
+      summary: Событие `RaceStatusChanged` (exchange `race.events`, routing key `race.status-changed`)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RaceStatusChangedEvent'
+      responses:
+        '200':
+          description: Событие принято подписчиком
+  raceFinished:
+    post:
+      operationId: onRaceFinished
+      summary: Событие `RaceFinished` (exchange `race.events`, routing key `race.finished`)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RaceFinishedEvent'
+      responses:
+        '200':
+          description: Событие принято подписчиком
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Уникальный ключ запроса для безопасного повтора
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    Race:
+      type: object
+      required: [id, title, startTime, status]
+      properties:
+        id:
+          type: integer
+          example: 101
+        title:
+          type: string
+          example: Приз Большого Всесоюзного дерби
+        startTime:
+          type: string
+          format: date-time
+          example: '2026-11-15T14:00:00Z'
+        status:
+          type: string
+          enum: [SCHEDULED, BETTING_OPEN, IN_PROGRESS, FINISHED, CANCELLED]
+          example: BETTING_OPEN
+    RaceDetail:
+      allOf:
+        - $ref: '#/components/schemas/Race'
+        - type: object
+          required: [horses]
+          properties:
+            horses:
+              type: array
+              items:
+                $ref: '#/components/schemas/Horse'
+    RaceList:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Race'
+        page:
+          type: integer
+          example: 1
+        size:
+          type: integer
+          example: 10
+        total:
+          type: integer
+          example: 1
+    Horse:
+      type: object
+      required: [id, name, number]
+      properties:
+        id:
+          type: integer
+          example: 7
+        name:
+          type: string
+          example: Молния
+        number:
+          type: integer
+          example: 3
+    CreateRaceRequest:
+      type: object
+      required: [title, startTime, horseIds]
+      properties:
+        title:
+          type: string
+          minLength: 3
+        startTime:
+          type: string
+          format: date-time
+        horseIds:
+          type: array
+          minItems: 2
+          items:
+            type: integer
+    ProblemDetails:
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://api.hipodrom.local/problems/validation
+        title:
+          type: string
+          example: Ошибка валидации
+        status:
+          type: integer
+          example: 400
+        detail:
+          type: string
+          example: Поле startTime должно быть в будущем
+        instance:
+          type: string
+          format: uri
+          example: https://api.hipodrom.local/api/v1/races
+        code:
+          type: string
+          example: RACE_INVALID
+        traceId:
+          type: string
+          example: 4bf92f3577b34da6a3ce929d0e0e4736
+    EventEnvelope:
+      type: object
+      required: [eventId, eventType, schemaVersion, occurredAt, correlationId]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          example: 3f6c2b0e-8d1a-4c57-9e2f-5a1b7c9d0e44
+        eventType:
+          type: string
+          example: race.finished
+        schemaVersion:
+          type: integer
+          example: 1
+        occurredAt:
+          type: string
+          format: date-time
+          example: '2026-11-15T15:02:00Z'
+        correlationId:
+          type: string
+          format: uuid
+          example: 9a4d1e2c-6b7f-4a08-b3c5-0e1f2d3c4b5a
+    RaceCreatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - type: object
+          required: [payload]
+          properties:
+            eventType:
+              type: string
+              enum: [race.created]
+            payload:
+              type: object
+              required: [raceId, title, startTime]
+              properties:
+                raceId:
+                  type: integer
+                title:
+                  type: string
+                startTime:
+                  type: string
+                  format: date-time
+    RaceStatusChangedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - type: object
+          required: [payload]
+          properties:
+            eventType:
+              type: string
+              enum: [race.status-changed]
+            payload:
+              type: object
+              required: [raceId, status]
+              properties:
+                raceId:
+                  type: integer
+                status:
+                  type: string
+                  enum: [SCHEDULED, BETTING_OPEN, IN_PROGRESS, FINISHED, CANCELLED]
+    RaceFinishedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - type: object
+          required: [payload]
+          properties:
+            eventType:
+              type: string
+              enum: [race.finished]
+            payload:
+              type: object
+              required: [raceId, winnerHorseId, finishedAt]
+              properties:
+                raceId:
+                  type: integer
+                  example: 101
+                winnerHorseId:
+                  type: integer
+                  example: 7
+                finishedAt:
+                  type: string
+                  format: date-time
+  responses:
+    BadRequest:
+      description: Некорректный запрос
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Unauthorized:
+      description: Токен отсутствует или недействителен
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Forbidden:
+      description: Недостаточно прав (нужна роль JUDGE)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    NotFound:
+      description: Ресурс не найден
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Conflict:
+      description: Конфликт идемпотентности или состояния заезда
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    InternalServerError:
+      description: Внутренняя ошибка сервиса
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'

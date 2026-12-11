@@ -1,0 +1,53 @@
+flowchart TD
+    Client["Клиент<br/>(веб / мобильное приложение)"]
+    GW["YARP API Gateway<br/>(.NET 9 / ASP.NET Core)"]
+    Auth["auth-service<br/>(JWT, роли PLAYER / JUDGE)"]
+    AuthDB[("auth_db<br/>PostgreSQL")]
+
+    Client -->|HTTPS / REST| GW
+    GW -->|POST /api/v1/auth/login| Auth
+    Auth --- AuthDB
+
+    subgraph Services["Бизнес-сервисы (.NET 9 / ASP.NET Core, EF Core + Npgsql)"]
+        BS["betting-service<br/>(Приём и отмена ставок)"]
+        RS["race-service<br/>(Заезды и каталог)"]
+        TS["totalizator-service<br/>(Пул и коэффициенты)"]
+        PS["payout-service<br/>(Кошельки и выплаты)"]
+        NS["notification-service<br/>(Уведомления)"]
+    end
+
+    %% Маршрутизация YARP
+    GW -->|GET /api/v1/races| RS
+    GW -->|POST /api/v1/bets| BS
+    GW -->|GET /api/v1/pools| TS
+    GW -->|GET /api/v1/wallets| PS
+
+    %% Синхронные межсервисные вызовы (HTTP)
+    BS -->|"GET /internal/v1/races/{id}"| RS
+    BS -->|POST /internal/v1/wallets/hold| PS
+    TS -->|"GET /internal/v1/races/{id}"| RS
+
+    %% Внешняя система
+    Pay["Платёжный шлюз<br/>(внешняя система)"]
+    PS -->|POST /payments| Pay
+
+    %% Отдельная БД на сервис (один сервер PostgreSQL)
+    BS --- BDB[("betting_db")]
+    RS --- RDB[("race_db")]
+    TS --- TDB[("tot_db")]
+    PS --- PDB[("payout_db")]
+    NS --- NDB[("notif_db")]
+
+    %% Брокер сообщений (RabbitMQ)
+    Broker[["RabbitMQ<br/>pub/sub, очереди, DLQ"]]
+
+    %% Публикация событий
+    BS -.->|bet.placed / bet.cancelled| Broker
+    RS -.->|race.finished| Broker
+    TS -.->|pool.recalculated / bet.calculated| Broker
+    PS -.->|payout.processed| Broker
+
+    %% Подписка на события
+    Broker -.->|tot.bet-placed / tot.race-finished| TS
+    Broker -.->|payout.bet-calculated / payout.bet-cancelled| PS
+    Broker -.->|notif.events| NS
