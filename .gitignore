@@ -17,3 +17,7 @@ Thumbs.db
 # Local env / secrets
 .env
 *.local.json
+
+# Postman local workspace metadata
+.postman/
+postman/globals/
