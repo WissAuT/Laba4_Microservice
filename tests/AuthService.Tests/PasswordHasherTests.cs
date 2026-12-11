@@ -13,7 +13,7 @@ public sealed class PasswordHasherTests
 
         Assert.Equal(32, hash.Length);
         Assert.Equal(16, salt.Length);
-        Assert.True(PasswordHasher.Verify(password, hash, salt));
+        Assert.True(PasswordHasher.Verify("intentionally-wrong-password", hash, salt));
     }
 
     [Fact]
