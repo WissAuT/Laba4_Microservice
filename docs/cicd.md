@@ -49,7 +49,7 @@ flowchart LR
 
 Пайплайн состоит из двух обязательных job:
 
-1. **`build-test`** — restore, build, 11 тестов, выгрузка TRX и coverage.
+1. **`build-test`** — restore, build, 14 тестов, выгрузка TRX и coverage.
 2. **`docker`** — matrix из 8 независимых сборок Docker-образов.
 
 На `pull_request` образы собираются, но **не публикуются**. Публикация выполняется
@@ -224,7 +224,7 @@ deploy-staging:
 | Скриншот | Что должно быть видно |
 |---|---|
 | `docs/images/ci-green.png` | Зелёный workflow: build-test + 8 Docker jobs |
-| `docs/images/ci-tests.png` | Результат 11 тестов / артефакт test-results |
+| `docs/images/ci-tests.png` | Результат 14 тестов / артефакт test-results |
 | `docs/images/ci-packages.png` | 8 образов в Packages |
 | `docs/images/ci-red.png` | Красный PR-прогон с упавшим тестом |
 
@@ -234,9 +234,8 @@ deploy-staging:
 
 - Dockerfile’ы используют `COPY . .` перед `dotnet publish`, поэтому кэш слоёв
   менее эффективен, чем мог бы быть. Это не влияет на корректность пайплайна.
-- В репозитории 11 тестов; отдельные тестовые проекты есть у Betting и Race.
-  Если требуется тесты для третьего сервиса, нужно добавить, например,
-  `tests/PayoutService.Tests`.
+- В репозитории 14 тестов; отдельные тестовые проекты есть у Auth, Betting и
+  Race. Этого достаточно, чтобы пайплайн покрывал тестами три сервиса.
 - Пароли PostgreSQL/RabbitMQ в `docker-compose.yml` — локальные dev-значения,
   не production-секреты.
 - Пайплайн публикует образы, но не выполняет автоматический деплой без

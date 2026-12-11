@@ -284,8 +284,9 @@ dotnet test
 |---|---|
 | `tests/BettingService.Tests` | Юнит-тесты `BetService`: успешная ставка, `402` при нехватке средств, компенсация при ошибке сохранения, имитация сбоя после холда, идемпотентность |
 | `tests/RaceService.Tests` | Интеграционные тесты API: внутренний ключ, `401` без токена, список заездов, идемпотентное создание, `403` для PLAYER |
+| `tests/AuthService.Tests` | Юнит-тесты `PasswordHasher`: проверка пароля, отказ при неверном пароле, случайная соль |
 
-Итого 11 тестов, все проходят.
+Итого 14 тестов, все проходят.
 
 ---
 
@@ -309,6 +310,7 @@ Laba4_Microservice/
 │   ├── PayoutService/
 │   └── NotificationService/
 ├── tests/
+│   ├── AuthService.Tests/
 │   ├── BettingService.Tests/
 │   └── RaceService.Tests/
 ├── docker-compose.yml
@@ -327,7 +329,7 @@ Pipeline запускается на `pull_request` в `main`, на `push` в `m
 
 | Этап | Что делает |
 |---|---|
-| `build-test` | `dotnet restore` → `dotnet build` → 11 тестов → TRX/coverage в artifacts |
+| `build-test` | `dotnet restore` → `dotnet build` → 14 тестов → TRX/coverage в artifacts |
 | `docker` | matrix из 8 сервисов: Auth, Race, Betting, Totalizator, Payout, Notification, Gateway, Payment Mock |
 | `publish` | на `main`/тегах пушит образы в GHCR с тегами `sha-*`, `latest` и версией |
 
