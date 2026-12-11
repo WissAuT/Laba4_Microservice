@@ -327,6 +327,7 @@ Laba4_Microservice/
 [`docs/cicd.md`](docs/cicd.md).
 
 - Успешный прогон: <https://github.com/WissAuT/Laba4_Microservice/actions/runs/48796489303>
+- Повторный успешный прогон: <https://github.com/WissAuT/Laba4_Microservice/actions/runs/48803106335>
 - Неуспешный PR-прогон: <https://github.com/WissAuT/Laba4_Microservice/actions/runs/48802048013>
 - PR с намеренно сломанным тестом (закрыт): <https://github.com/WissAuT/Laba4_Microservice/pull/1>
 
